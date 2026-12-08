@@ -13,12 +13,15 @@ export async function sendEmail({ to, subject, html }: { to: string, subject: st
     console.warn('[sendEmail] Warning: RESEND_API_KEY is not configured or using placeholder')
   }
 
+  const adminEmail = 'smileygonla@gmail.com'
+  const isSendingToAdmin = to.trim().toLowerCase() === adminEmail
+
   try {
     const res = await resend.emails.send({
       from: 'Distrito Pipa <pedidos@distritopipa.com>',
       to: [to],
-      bcc: ['smileygonla@gmail.com'],
-      replyTo: 'smileygonla@gmail.com',
+      ...(isSendingToAdmin ? {} : { bcc: [adminEmail] }),
+      replyTo: adminEmail,
       subject,
       html,
     })

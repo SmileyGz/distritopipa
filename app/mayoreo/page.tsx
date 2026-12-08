@@ -5,27 +5,35 @@ import Link from 'next/link'
 
 export default function MayoreoPage() {
   const [form, setForm] = useState({ name: '', store: '', phone: '', amount: '1 a 2 Docenas', inquiry: '' })
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
   const [submitted, setSubmitted] = useState(false)
 
-  const handleSubmit = () => {
-    if (!form.name || !form.phone) return
-    
-    // Save as wholesale lead in orders
-    const orders = JSON.parse(localStorage.getItem('dp_mock_orders') || '[]')
-    const newLead = {
-      id: `lead_${Date.now()}`,
-      order_number: `MAY-${Math.floor(1000 + Math.random() * 9000)}`,
-      status: 'wholesale_inquiry',
-      customer_name: form.name,
-      customer_phone: form.phone,
-      total_mxn: 0,
-      admin_notes: `Negocio: ${form.store} | Cantidad deseada: ${form.amount}\nConsulta: ${form.inquiry}`,
-      created_at: new Date().toISOString()
+  const handleSubmit = async () => {
+    if (!form.name.trim() || !form.phone.trim() || submitting) return
+
+    setSubmitting(true)
+    setError('')
+
+    try {
+      const res = await fetch('/api/mayoreo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(data.error || 'Hubo un problema al enviar tu solicitud. Intenta de nuevo.')
+        return
+      }
+
+      setSubmitted(true)
+    } catch {
+      setError('Error de conexión. Revisa tu internet e intenta de nuevo.')
+    } finally {
+      setSubmitting(false)
     }
-    
-    orders.push(newLead)
-    localStorage.setItem('dp_mock_orders', JSON.stringify(orders))
-    setSubmitted(true)
   }
 
   return (
@@ -106,8 +114,18 @@ export default function MayoreoPage() {
                 <textarea value={form.inquiry} onChange={e => setForm({...form, inquiry: e.target.value})} placeholder="Cuéntanos un poco sobre tu tienda..." className="sleek-textarea" rows={3}></textarea>
               </div>
               
-              <button className="cta-btn" onClick={handleSubmit} disabled={!form.name || !form.phone}>
-                Enviar Solicitud
+              {error && (
+                <p style={{ color: '#f87171', fontSize: 13, marginTop: 12, textAlign: 'left' }}>
+                  {error}
+                </p>
+              )}
+
+              <button
+                className="cta-btn"
+                onClick={handleSubmit}
+                disabled={!form.name.trim() || !form.phone.trim() || submitting}
+              >
+                {submitting ? 'Enviando solicitud...' : 'Enviar Solicitud'}
               </button>
             </>
           )}
