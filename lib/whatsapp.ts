@@ -1,6 +1,6 @@
 export interface OrderForMessage {
   order_number: string; customer_name: string; customer_phone: string
-  items: Array<{name:string;qty:number;unit_price:number;color?:string;bundle_qty?:number;bundle_price?:number}>
+  items: Array<{name:string;qty:number;unit_price:number;color?:string;size?:string;bundle_qty?:number;bundle_price?:number}>
   subtotal_mxn: number; delivery_fee: number; total_mxn: number; anticipo_mxn: number
   delivery_mode: 'pickup'|'delivery'; delivery_zone?: string
   is_night?: boolean; payment_mode: 'deposit'|'pickup_cash'|'full_prepay'
@@ -17,9 +17,10 @@ function formatItems(items: OrderForMessage['items']): string {
   if (!items || items.length === 0) return '  - Artículos'
   return items.map(i => {
     const bundle = i.bundle_qty ? ` (Pack ${i.bundle_qty}x)` : ''
-    const color  = i.color ? ` (${i.color})` : ''
+    const variants = [i.size ? `Talla ${i.size}` : '', i.color || ''].filter(Boolean).join(' · ')
+    const variantStr = variants ? ` (${variants})` : ''
     const price  = i.bundle_price ?? (i.unit_price * (i.qty || 1))
-    return `  - ${i.qty || 1}x ${i.name}${color}${bundle} — ${formatMXN(price)}`
+    return `  - ${i.qty || 1}x ${i.name}${variantStr}${bundle} — ${formatMXN(price)}`
   }).join('\n')
 }
 

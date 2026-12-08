@@ -15,6 +15,7 @@ interface OrderItem {
   qty: number
   unit_price: number
   color?: string
+  size?: string
 }
 
 interface Order {
@@ -1185,11 +1186,14 @@ export default function AdminClientsPage() {
 
                       {order.items && order.items.length > 0 && (
                         <div className="order-items-snippet">
-                          {order.items.map((it, idx) => (
-                            <span key={idx} className="item-pill">
-                              {it.qty}x {it.name} {it.color ? `(${it.color})` : ''}
-                            </span>
-                          ))}
+                          {order.items.map((it, idx) => {
+                            const variants = [it.size ? `Talla ${it.size}` : '', it.color || ''].filter(Boolean).join(' · ')
+                            return (
+                              <span key={idx} className="item-pill">
+                                {it.qty}x {it.name} {variants ? `(${variants})` : ''}
+                              </span>
+                            )
+                          })}
                         </div>
                       )}
 

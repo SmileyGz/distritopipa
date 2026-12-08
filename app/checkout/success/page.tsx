@@ -131,7 +131,9 @@ function SuccessContent() {
     let msg = `Hola Distrito Pipa, he completado mi pedido por ${isPickup ? 'Pick-up' : 'Envío a Domicilio'}:\n\n`
     if (orderData.items) {
       orderData.items.forEach((item: any) => {
-        msg += `📦 ${item.quantity}x ${item.product.name_es.split('|')[0].trim()} ($${item.quantity * item.product.price_mxn})\n`
+        const variantParts = [item.size ? `Talla ${item.size}` : '', item.color || ''].filter(Boolean).join(' · ')
+        const variantLabel = variantParts ? ` (${variantParts})` : ''
+        msg += `📦 ${item.quantity}x ${item.product.name_es.split('|')[0].trim()}${variantLabel} ($${item.quantity * item.product.price_mxn})\n`
       })
     }
     msg += `\nCliente: ${orderData.customerName} (${orderData.customerPhone})`

@@ -332,7 +332,9 @@ function CheckoutContent() {
         const folioText = orderNum ? ` (Pedido #${orderNum})` : ''
         let msg = `Hola! Quiero agendar una visita (Pickup)${folioText} para recoger:\n\n`
         items.forEach(item => {
-          msg += `📦 ${item.quantity}x ${item.product.name_es.split('|')[0].trim()} ($${item.quantity * item.product.price_mxn})\n`
+          const variantParts = [item.size ? `Talla ${item.size}` : '', item.color || ''].filter(Boolean).join(' · ')
+          const variantLabel = variantParts ? ` (${variantParts})` : ''
+          msg += `📦 ${item.quantity}x ${item.product.name_es.split('|')[0].trim()}${variantLabel} ($${item.quantity * item.product.price_mxn})\n`
         })
         msg += `\nCliente: ${customerName} (${customerPhone})`
         if (pickupTime) {
@@ -940,9 +942,14 @@ function CheckoutContent() {
                 <div className="receipt-subtitle">ORDEN DE COMPRA</div>
                 
                 <div className="receipt-items">
-                  {items.map((item, i) => (
+                  {items.map((item, i) => {
+                    const variantLabel = [item.size ? `Talla ${item.size}` : '', item.color || ''].filter(Boolean).join(' · ')
+                    return (
                     <div key={i} className="r-line" style={{alignItems: 'center'}}>
-                      <span className="r-item-name">{item.quantity}x {item.product.name_es}</span>
+                      <span className="r-item-name">
+                        {item.quantity}x {item.product.name_es}
+                        {variantLabel && <span style={{display: 'block', fontSize: '11px', color: '#777'}}>{variantLabel}</span>}
+                      </span>
                       <div style={{display: 'flex', gap: '8px', alignItems: 'center'}}>
                         <span>${item.quantity * item.product.price_mxn}</span>
                         <button 
@@ -954,7 +961,8 @@ function CheckoutContent() {
                         </button>
                       </div>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
                 
                 <div className="receipt-divider"></div>

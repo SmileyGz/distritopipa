@@ -464,6 +464,8 @@ export async function POST(req: NextRequest) {
         title: item.title,
         quantity: item.qty || item.quantity || 1,
         price: item.unit_price || item.price || 0,
+        size: item.size,
+        color: item.color,
         bundle_price: item.bundle_price,
         total_price: item.bundle_price ?? ((item.unit_price || item.price || 0) * (item.qty || item.quantity || 1))
       })),

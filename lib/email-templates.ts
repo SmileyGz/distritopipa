@@ -82,6 +82,8 @@ export interface OrderItem {
   name?: string;
   quantity: number;
   price: number;
+  size?: string;
+  color?: string;
   bundle_price?: number;
   total_price?: number;
 }
@@ -106,11 +108,12 @@ export function renderOrderSummaryHtml({ items, subtotal, deliveryFee, total, an
     const lineTotal = item.total_price ?? item.bundle_price ?? (item.price * item.quantity);
     const standardTotal = item.price * item.quantity;
     const hasDiscount = (item.bundle_price !== undefined && item.bundle_price < standardTotal) || (lineTotal < standardTotal);
+    const variantLabel = [item.size ? `Talla ${item.size}` : '', item.color || ''].filter(Boolean).join(' · ');
 
     return `
     <tr>
       <td style="padding: 10px 0; border-bottom: 1px solid #333333; color: #E0E0E0;">
-        ${item.title || item.name || 'Producto'} <span style="color: #888888;">x${item.quantity}</span>
+        ${item.title || item.name || 'Producto'}${variantLabel ? ` <span style="color: #AAAAAA; font-size: 12px;">(${variantLabel})</span>` : ''} <span style="color: #888888;">x${item.quantity}</span>
         ${hasDiscount ? `<div style="font-size: 11px; color: #4CAF50; margin-top: 2px;">⚡ Promo aplicada</div>` : ''}
       </td>
       <td align="right" style="padding: 10px 0; border-bottom: 1px solid #333333; color: #E0E0E0;">

@@ -31,6 +31,7 @@ interface OrderItem {
   qty: number
   unit_price: number
   color?: string
+  size?: string
   bundle_qty?: number
   bundle_price?: number
 }
@@ -107,10 +108,11 @@ function canMarkDelivered(order: Order): { allowed: boolean; reason?: string } {
 function buildDispatchDossier(order: Order): string {
   const cleanPhone = (order.customer_phone || '').replace(/\D/g, '')
   const items = (order.items || []).map(i => {
-    const color = i.color ? ` (${i.color})` : ''
+    const variants = [i.size ? `Talla ${i.size}` : '', i.color || ''].filter(Boolean).join(' · ')
+    const variantStr = variants ? ` (${variants})` : ''
     const bundle = i.bundle_qty ? ` [Pack ${i.bundle_qty}x]` : ''
     const price = (i.bundle_price ?? i.unit_price * i.qty).toLocaleString('es-MX')
-    return `  • ${i.qty}x ${i.name}${color}${bundle} — $${price} MXN`
+    return `  • ${i.qty}x ${i.name}${variantStr}${bundle} — $${price} MXN`
   }).join('\n')
 
   let saldo = order.total_mxn || 0
@@ -217,7 +219,7 @@ export default function AdminOrdersPage() {
 
   // ── Create Order Modal State ──
   const [isCreateOpen, setIsCreateOpen] = useState(false)
-  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; name_es: string; price_mxn: number; colors?: string[]; category?: string }>>([])
+  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; name_es: string; price_mxn: number; colors?: string[]; sizes?: string[]; category?: string }>>([])
   const [loadingProducts, setLoadingProducts] = useState(false)
   const [createSubmitting, setCreateSubmitting] = useState(false)
   const [createdOrderSuccess, setCreatedOrderSuccess] = useState<Order | null>(null)
@@ -320,6 +322,7 @@ export default function AdminOrdersPage() {
         qty: 1,
         unit_price: prod.price_mxn,
         color: prod.colors && prod.colors.length > 0 ? prod.colors[0] : undefined,
+        size: prod.sizes && prod.sizes.length > 0 ? prod.sizes[0] : undefined,
       }
     ])
   }
@@ -718,6 +721,8 @@ export default function AdminOrdersPage() {
           title: item.title,
           quantity: item.qty || item.quantity || 1,
           price: item.unit_price || item.price || 0,
+          size: item.size,
+          color: item.color,
           bundle_price: item.bundle_price,
           total_price: item.bundle_price ?? ((item.unit_price || item.price || 0) * (item.qty || item.quantity || 1)),
         })),
@@ -762,6 +767,8 @@ export default function AdminOrdersPage() {
           title: item.title,
           quantity: item.qty || item.quantity || 1,
           price: item.unit_price || item.price || 0,
+          size: item.size,
+          color: item.color,
           bundle_price: item.bundle_price,
           total_price: item.bundle_price ?? ((item.unit_price || item.price || 0) * (item.qty || item.quantity || 1)),
         })),
@@ -789,6 +796,8 @@ export default function AdminOrdersPage() {
           title: item.title,
           quantity: item.qty || item.quantity || 1,
           price: item.unit_price || item.price || 0,
+          size: item.size,
+          color: item.color,
           bundle_price: item.bundle_price,
           total_price: item.bundle_price ?? ((item.unit_price || item.price || 0) * (item.qty || item.quantity || 1)),
         })),
@@ -1235,7 +1244,17 @@ export default function AdminOrdersPage() {
                                   onChange={e => handleUpdateItem(idx, 'name', e.target.value)}
                                 />
                               </div>
-                              <div style={{ flex: 1.5 }}>
+                              <div style={{ flex: 1 }}>
+                                <input
+                                  type="text"
+                                  placeholder="Talla (CH/M/G)"
+                                  className="form-input"
+                                  style={{ fontSize: '12px', padding: '6px 8px' }}
+                                  value={item.size || ''}
+                                  onChange={e => handleUpdateItem(idx, 'size', e.target.value)}
+                                />
+                              </div>
+                              <div style={{ flex: 1.2 }}>
                                 <input
                                   type="text"
                                   placeholder="Color / Var"
@@ -1860,6 +1879,7 @@ export default function AdminOrdersPage() {
                                 <span className="item-qty-badge">{item.qty}x</span>
                                 <span className="item-desc">
                                   {item.name}
+                                  {item.size ? <span className="item-size-badge"> · Talla {item.size}</span> : ''}
                                   {item.color ? <span className="item-color"> · {item.color}</span> : ''}
                                   {item.bundle_qty ? <span className="item-bundle"> [Pack {item.bundle_qty}x]</span> : ''}
                                 </span>
@@ -3005,6 +3025,12 @@ export default function AdminOrdersPage() {
         .item-desc {
           flex: 1;
           color: #eee;
+        }
+
+        .item-size-badge {
+          color: #f59e0b;
+          font-size: 12px;
+          font-weight: 600;
         }
 
         .item-color {
