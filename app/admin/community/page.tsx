@@ -1,11 +1,10 @@
 'use client'
 import { useState, useEffect } from 'react'
-
-import { supabase } from '@/lib/supabase'
+import { adminFetch } from '@/hooks/useAdmin'
 
 type UserProfile = { phone: string, nickname: string }
-type Answer = { id: string, author: UserProfile, content: string, upvotes: number }
-type Post = { id: string, author: UserProfile, content: string, upvotes: number, answers: Answer[] }
+type Answer = { id: string, author: UserProfile, content: string, upvotes: number, status?: string }
+type Post = { id: string, author: UserProfile, content: string, upvotes: number, status?: string, answers: Answer[] }
 
 export default function AdminCommunityPage() {
   const [posts, setPosts] = useState<Post[]>([])
@@ -19,24 +18,24 @@ export default function AdminCommunityPage() {
 
   const fetchPosts = async () => {
     setLoading(true)
-    const { data: rawPosts, error } = await supabase
-      .from('community_posts')
-      .select('*')
-      .order('created_at', { ascending: false })
+    try {
+      const res = await adminFetch('/api/admin/community')
+      const json = await res.json()
+      const rawPosts = res.ok && Array.isArray(json.posts) ? json.posts : []
 
-    if (rawPosts) {
-      const questions = rawPosts.filter(p => !p.parent_id)
-      const answers = rawPosts.filter(p => p.parent_id)
+      const questions = rawPosts.filter((p: any) => !p.parent_id)
+      const answers = rawPosts.filter((p: any) => p.parent_id)
 
-      const formattedPosts = questions.map(q => {
+      const formattedPosts = questions.map((q: any) => {
         const postAnswers = answers
-          .filter(a => a.parent_id === q.id)
-          .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-          .map(a => ({
+          .filter((a: any) => a.parent_id === q.id)
+          .sort((a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+          .map((a: any) => ({
             id: a.id,
             author: { phone: a.customer_id || '', nickname: a.author_name },
             content: a.content,
-            upvotes: a.upvotes || 0
+            upvotes: a.upvotes || 0,
+            status: a.status,
           }))
 
         return {
@@ -44,10 +43,13 @@ export default function AdminCommunityPage() {
           author: { phone: q.customer_id || '', nickname: q.author_name },
           content: q.content,
           upvotes: q.upvotes || 0,
-          answers: postAnswers
+          status: q.status,
+          answers: postAnswers,
         }
       })
       setPosts(formattedPosts)
+    } catch (err) {
+      console.error('Error cargando posts admin:', err)
     }
     setLoading(false)
   }
@@ -58,16 +60,39 @@ export default function AdminCommunityPage() {
 
   async function deletePost(id: string) {
     if (!confirm('¿Eliminar permanentemente este post de la comunidad?')) return
-    await supabase.from('community_posts').delete().eq('id', id)
-    showToast('🗑️ Post eliminado')
-    fetchPosts()
+    const res = await adminFetch(`/api/admin/community?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+    if (res.ok) {
+      showToast('🗑️ Post eliminado')
+      fetchPosts()
+    } else {
+      showToast('❌ Error al eliminar post')
+    }
   }
 
   async function deleteAnswer(postId: string, answerId: string) {
     if (!confirm('¿Eliminar permanentemente esta respuesta?')) return
-    await supabase.from('community_posts').delete().eq('id', answerId)
-    showToast('🗑️ Respuesta eliminada')
-    fetchPosts()
+    const res = await adminFetch(`/api/admin/community?id=${encodeURIComponent(answerId)}`, { method: 'DELETE' })
+    if (res.ok) {
+      showToast('🗑️ Respuesta eliminada')
+      fetchPosts()
+    } else {
+      showToast('❌ Error al eliminar respuesta')
+    }
+  }
+
+  async function toggleStatus(id: string, currentStatus?: string) {
+    const nextStatus = currentStatus === 'blocked' ? 'approved' : 'blocked'
+    const res = await adminFetch('/api/admin/community', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, status: nextStatus }),
+    })
+    if (res.ok) {
+      showToast(nextStatus === 'approved' ? '✅ Post aprobado' : '🚫 Post ocultado')
+      fetchPosts()
+    } else {
+      showToast('❌ Error al actualizar estado')
+    }
   }
 
   if (loading) return <div className="p-8 text-white">Cargando comunidad...</div>
@@ -88,8 +113,16 @@ export default function AdminCommunityPage() {
           posts.map(post => (
             <div key={post.id} className="admin-post-card">
               <div className="post-header">
-                <span className="post-author">@{post.author.nickname} ({post.author.phone})</span>
-                <button onClick={() => deletePost(post.id)} className="btn-delete">Eliminar Post</button>
+                <span className="post-author">
+                  @{post.author.nickname} {post.author.phone ? `(${post.author.phone})` : ''}
+                  {post.status === 'blocked' && <span className="blocked-tag">OCULTO</span>}
+                </span>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button onClick={() => toggleStatus(post.id, post.status)} className="btn-status">
+                    {post.status === 'blocked' ? 'Aprobar' : 'Ocultar'}
+                  </button>
+                  <button onClick={() => deletePost(post.id)} className="btn-delete">Eliminar Post</button>
+                </div>
               </div>
               <h3 className="post-content">{post.content}</h3>
               
@@ -118,8 +151,9 @@ export default function AdminCommunityPage() {
         
         .posts-list { display: flex; flex-direction: column; gap: 20px; }
         .admin-post-card { background: #111; border: 1px solid #333; border-radius: 8px; padding: 20px; }
-        .post-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-        .post-author { color: #aaa; font-weight: 500; font-size: 13px; }
+        .post-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 12px; }
+        .post-author { color: #aaa; font-weight: 500; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+        .blocked-tag { background: #7f1d1d; color: #fca5a5; font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700; }
         .post-content { font-size: 18px; margin-bottom: 20px; font-weight: 600; line-height: 1.4; }
         
         .admin-answers { background: #000; padding: 16px; border-radius: 6px; border: 1px dashed #333; }
@@ -129,6 +163,9 @@ export default function AdminCommunityPage() {
         .ans-author { font-weight: bold; color: #888; font-size: 13px; min-width: 100px; }
         .admin-answer-item p { flex: 1; font-size: 14px; color: #ccc; margin: 0; }
         
+        .btn-status { background: transparent; color: #aaa; border: 1px solid #444; padding: 6px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; transition: all 0.2s; }
+        .btn-status:hover { border-color: #fff; color: #fff; }
+
         .btn-delete { background: transparent; color: #DC143C; border: 1px solid #DC143C; padding: 6px 12px; border-radius: 4px; font-size: 12px; cursor: pointer; transition: all 0.2s; }
         .btn-delete:hover { background: #DC143C; color: #fff; }
         

@@ -1,5 +1,6 @@
 import { Metadata } from 'next'
-import { supabase } from '@/lib/supabase'
+import { supabaseAdmin } from '@/lib/supabase'
+import { getCommunityTiersByPhones, normalizePhone } from '@/lib/community-vip'
 import ComunidadClient, { Post, Answer } from './ComunidadClient'
 
 export const metadata: Metadata = {
@@ -16,13 +17,16 @@ export default async function ComunidadPage() {
   let initialPosts: Post[] = []
 
   try {
-    const { data: rawPosts, error } = await supabase
+    const { data: rawPosts, error } = await supabaseAdmin
       .from('community_posts')
       .select('id, author_name, content, upvotes, parent_id, customer_id, created_at')
       .eq('status', 'approved')
       .order('created_at', { ascending: false })
 
     if (!error && rawPosts && rawPosts.length > 0) {
+      const phones = rawPosts.map(p => p.customer_id || '').filter(Boolean)
+      const tierMap = await getCommunityTiersByPhones(phones)
+
       // Separate top-level questions and answers
       const questions = rawPosts.filter(p => !p.parent_id)
       const answers = rawPosts.filter(p => p.parent_id)
@@ -33,14 +37,20 @@ export default async function ComunidadPage() {
           .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
           .map(a => ({
             id: a.id,
-            author: { phone: a.customer_id || '', nickname: a.author_name },
+            author: {
+              nickname: a.author_name,
+              tier: tierMap.get(normalizePhone(a.customer_id)) || 'Nuevo',
+            },
             content: a.content,
             upvotes: a.upvotes || 0
           } as Answer))
 
         return {
           id: q.id,
-          author: { phone: q.customer_id || '', nickname: q.author_name },
+          author: {
+            nickname: q.author_name,
+            tier: tierMap.get(normalizePhone(q.customer_id)) || 'Nuevo',
+          },
           content: q.content,
           upvotes: q.upvotes || 0,
           answers: postAnswers

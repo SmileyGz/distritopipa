@@ -1,31 +1,10 @@
 'use client'
 import { useState, useEffect } from 'react'
 
-type UserProfile = { phone: string, nickname: string }
-export type Answer = { id: string, author: UserProfile, content: string, upvotes: number }
-export type Post = { id: string, author: UserProfile, content: string, upvotes: number, answers: Answer[] }
-
-function getVIPTierByPhone(phone: string): string {
-  if (typeof window === 'undefined') return 'Nuevo'
-  
-  // 1. Calculate Spent (using mock orders for demo, should be fetched in reality)
-  const orders = JSON.parse(localStorage.getItem('dp_mock_orders') || '[]')
-  let totalSpent = 0
-  const normalizedSearch = phone.replace(/\D/g, '')
-  for (const order of orders) {
-    if (order.status !== 'cancelled') {
-      const orderPhone = (order.customer_phone || '').replace(/\D/g, '')
-      if (orderPhone && orderPhone === normalizedSearch) {
-        totalSpent += order.total_mxn || 0
-      }
-    }
-  }
-
-  if (totalSpent >= 10000) return 'Oro'
-  if (totalSpent >= 5000) return 'Plata'
-  if (totalSpent >= 2500) return 'Bronce'
-  return 'Nuevo'
-}
+type UserProfile = { phone: string, nickname: string, tier?: string }
+export type AuthorDisplay = { nickname: string, tier?: string }
+export type Answer = { id: string, author: AuthorDisplay, content: string, upvotes: number }
+export type Post = { id: string, author: AuthorDisplay, content: string, upvotes: number, answers: Answer[] }
 
 export default function ComunidadClient({ initialPosts }: { initialPosts: Post[] }) {
   const [posts, setPosts] = useState<Post[]>(initialPosts)
@@ -35,36 +14,79 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
   const [inputPhone, setInputPhone] = useState('')
   const [inputNickname, setInputNickname] = useState('')
   const [needsNickname, setNeedsNickname] = useState(false)
+  const [checkingPhone, setCheckingPhone] = useState(false)
+  const [detectedTier, setDetectedTier] = useState<string>('Nuevo')
   
   // Post State
   const [newPostContent, setNewPostContent] = useState('')
+  const [isPosting, setIsPosting] = useState(false)
+  const [postError, setPostError] = useState('')
   const [replyContent, setReplyContent] = useState<Record<string, string>>({})
+  const [replyingId, setReplyingId] = useState<string | null>(null)
 
   useEffect(() => {
-    // Load User Session
+    // Load User Session and refresh their real VIP tier from Supabase
     const storedUser = localStorage.getItem('dp_community_user')
     if (storedUser) {
-      setUserProfile(JSON.parse(storedUser))
+      try {
+        const parsed: UserProfile = JSON.parse(storedUser)
+        setUserProfile(parsed)
+        if (parsed.phone) {
+          fetch(`/api/community/posts?phone=${encodeURIComponent(parsed.phone)}`)
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+              if (data?.tier) {
+                setUserProfile(prev => {
+                  if (!prev) return prev
+                  const updated = { ...prev, tier: data.tier }
+                  localStorage.setItem('dp_community_user', JSON.stringify(updated))
+                  return updated
+                })
+              }
+            })
+            .catch(() => {})
+        }
+      } catch {}
     }
   }, [])
 
-  const handlePhoneCheck = () => {
-    if (!inputPhone.trim()) return
+  const handlePhoneCheck = async () => {
+    const clean = inputPhone.trim()
+    if (!clean || checkingPhone) return
+    setCheckingPhone(true)
+
+    let serverTier = 'Nuevo'
+    let serverNickname: string | null = null
+    try {
+      const res = await fetch(`/api/community/posts?phone=${encodeURIComponent(clean)}`)
+      if (res.ok) {
+        const data = await res.json()
+        if (data.tier) serverTier = data.tier
+        if (data.nickname) serverNickname = data.nickname
+      }
+    } catch {}
+
+    setDetectedTier(serverTier)
     const users = JSON.parse(localStorage.getItem('dp_community_users_dict') || '{}')
-    if (users[inputPhone]) {
-      const profile = { phone: inputPhone, nickname: users[inputPhone] }
+    const knownNickname = users[clean] || serverNickname
+
+    if (knownNickname) {
+      const profile: UserProfile = { phone: clean, nickname: knownNickname, tier: serverTier }
+      users[clean] = knownNickname
+      localStorage.setItem('dp_community_users_dict', JSON.stringify(users))
       setUserProfile(profile)
       localStorage.setItem('dp_community_user', JSON.stringify(profile))
     } else {
       setNeedsNickname(true)
     }
+    setCheckingPhone(false)
   }
 
   const handleCreateProfile = () => {
     if (!inputNickname.trim()) return
-    const profile = { phone: inputPhone, nickname: inputNickname.trim() }
+    const profile: UserProfile = { phone: inputPhone.trim(), nickname: inputNickname.trim(), tier: detectedTier }
     const users = JSON.parse(localStorage.getItem('dp_community_users_dict') || '{}')
-    users[inputPhone] = profile.nickname
+    users[profile.phone] = profile.nickname
     localStorage.setItem('dp_community_users_dict', JSON.stringify(users))
     setUserProfile(profile)
     localStorage.setItem('dp_community_user', JSON.stringify(profile))
@@ -76,31 +98,42 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
     setInputPhone('')
     setInputNickname('')
     setNeedsNickname(false)
+    setDetectedTier('Nuevo')
   }
 
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!userProfile || !newPostContent.trim()) return
-    
+    if (!userProfile || !newPostContent.trim() || isPosting) return
+    setPostError('')
+
+    if (newPostContent.trim().length < 5) {
+      setPostError('Tu duda debe tener al menos 5 caracteres.')
+      return
+    }
+
+    setIsPosting(true)
     try {
       const res = await fetch('/api/community/posts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           author_name: userProfile.nickname,
-          content: newPostContent,
+          content: newPostContent.trim(),
           customer_id: userProfile.phone,
         })
       })
-      if (!res.ok) throw new Error('Error al publicar')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setPostError(data.error || 'Hubo un problema publicando tu duda.')
+        return
+      }
       
-      const data = await res.json()
-      
+      const authorTier = data.tier || userProfile.tier || 'Nuevo'
       // Optimistic update
       const post: Post = {
         id: data.post_id || Math.random().toString(),
-        author: userProfile,
-        content: newPostContent,
+        author: { nickname: userProfile.nickname, tier: authorTier },
+        content: newPostContent.trim(),
         upvotes: 0,
         answers: []
       }
@@ -108,7 +141,9 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
       setNewPostContent('')
     } catch (err) {
       console.error(err)
-      alert("Hubo un problema publicando tu duda.")
+      setPostError('Error de conexión al publicar tu duda.')
+    } finally {
+      setIsPosting(false)
     }
   }
 
@@ -117,9 +152,14 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
       alert("Inicia sesión arriba para responder.")
       return
     }
-    const content = replyContent[postId]
-    if (!content?.trim()) return
+    const content = (replyContent[postId] || '').trim()
+    if (!content || replyingId) return
+    if (content.length < 5) {
+      alert("Tu respuesta debe tener al menos 5 caracteres.")
+      return
+    }
     
+    setReplyingId(postId)
     try {
       const res = await fetch('/api/community/posts', {
         method: 'POST',
@@ -131,13 +171,16 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
           customer_id: userProfile.phone,
         })
       })
-      if (!res.ok) throw new Error('Error al responder')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        alert(data.error || 'Hubo un problema publicando tu respuesta.')
+        return
+      }
       
-      const data = await res.json()
-      
+      const authorTier = data.tier || userProfile.tier || 'Nuevo'
       const answer: Answer = {
         id: data.post_id || Math.random().toString(),
-        author: userProfile,
+        author: { nickname: userProfile.nickname, tier: authorTier },
         content,
         upvotes: 0
       }
@@ -153,6 +196,8 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
     } catch (err) {
       console.error(err)
       alert("Hubo un problema publicando tu respuesta.")
+    } finally {
+      setReplyingId(null)
     }
   }
 
@@ -188,7 +233,9 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
                   onChange={e => setInputPhone(e.target.value)} 
                   className="auth-input"
                 />
-                <button onClick={handlePhoneCheck} className="btn-auth">Continuar</button>
+                <button onClick={handlePhoneCheck} disabled={checkingPhone} className="btn-auth">
+                  {checkingPhone ? 'Verificando...' : 'Continuar'}
+                </button>
               </div>
             ) : (
               <div className="auth-box">
@@ -206,7 +253,7 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
           </section>
         ) : (
           <div className="user-bar">
-            <span>Conectado como <strong>@{userProfile.nickname}</strong> (Nivel: {getVIPTierByPhone(userProfile.phone)})</span>
+            <span>Conectado como <strong>@{userProfile.nickname}</strong> (Nivel: {userProfile.tier || 'Nuevo'})</span>
             <button onClick={handleLogout} className="btn-logout">Cambiar usuario</button>
           </div>
         )}
@@ -217,16 +264,21 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
             <form onSubmit={handlePost} className="glass-form">
               <div className="form-header">
                 <span className="posting-as">Publicando como @{userProfile.nickname}</span>
-                <TierBadge tier={getVIPTierByPhone(userProfile.phone)} />
+                <TierBadge tier={userProfile.tier || 'Nuevo'} />
               </div>
               <textarea 
-                placeholder="Escribe tu pregunta a la comunidad..."
+                placeholder="Escribe tu pregunta a la comunidad (mínimo 5 caracteres)..."
                 value={newPostContent}
-                onChange={(e) => setNewPostContent(e.target.value)}
+                onChange={(e) => { setNewPostContent(e.target.value); if (postError) setPostError('') }}
                 className="premium-textarea"
               />
+              {postError && (
+                <p style={{ color: '#f87171', fontSize: 13, margin: '8px 0 0' }}>{postError}</p>
+              )}
               <div className="form-footer">
-                <button type="submit" disabled={!newPostContent.trim()} className="btn-post-premium">Publicar</button>
+                <button type="submit" disabled={newPostContent.trim().length < 5 || isPosting} className="btn-post-premium">
+                  {isPosting ? 'Publicando...' : 'Publicar'}
+                </button>
               </div>
             </form>
           </section>
@@ -235,7 +287,7 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
         {/* MASONRY WALL OF POSTS */}
         <section className="wall-grid">
           {posts.map((q) => {
-            const qTier = getVIPTierByPhone(q.author.phone);
+            const qTier = q.author.tier || 'Nuevo';
             return (
               <article key={q.id} className={`glass-card tier-border-${qTier.toLowerCase()}`}>
                 <div className="card-header">
@@ -251,7 +303,7 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
                     </div>
                   ) : (
                     q.answers.map((ans) => {
-                      const ansTier = getVIPTierByPhone(ans.author.phone);
+                      const ansTier = ans.author.tier || 'Nuevo';
                       return (
                         <div key={ans.id} className="answer-glass">
                            <div className="answer-header">
@@ -270,12 +322,18 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
                   <div className="add-reply">
                     <input 
                       type="text" 
-                      placeholder="Escribe tu respuesta..." 
+                      placeholder="Escribe tu respuesta (mín. 5 caracteres)..." 
                       className="reply-input" 
                       value={replyContent[q.id] || ''}
                       onChange={e => setReplyContent({...replyContent, [q.id]: e.target.value})}
                     />
-                    <button onClick={() => handleReply(q.id)} className="btn-reply">Responder</button>
+                    <button
+                      onClick={() => handleReply(q.id)}
+                      disabled={replyingId === q.id || (replyContent[q.id] || '').trim().length < 5}
+                      className="btn-reply"
+                    >
+                      {replyingId === q.id ? '...' : 'Responder'}
+                    </button>
                   </div>
                 )}
               </article>

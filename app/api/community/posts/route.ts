@@ -6,16 +6,12 @@
 // Auto-approves clean posts. Blocks bad ones silently.
 // ─────────────────────────────────────────────────────────────
 
-import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
+import { revalidatePath } from 'next/cache'
+import { supabaseAdmin } from '@/lib/supabase'
+import { getCommunityTiersByPhones, normalizePhone } from '@/lib/community-vip'
 
-// Service role client — used server-side only, never exposed to browser
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://dummy.supabase.co',
-  process.env.SUPABASE_SERVICE_ROLE_KEY || 'dummy'
-)
-
-// Rate limiting: max 3 posts per IP per hour (simple in-memory, upgrade to KV for prod)
+// Rate limiting: max 5 posts per IP per hour (simple in-memory, upgrade to KV for prod)
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>()
 
 function checkRateLimit(ip: string): boolean {
@@ -25,7 +21,7 @@ function checkRateLimit(ip: string): boolean {
     rateLimitMap.set(ip, { count: 1, resetAt: now + 60 * 60 * 1000 })
     return true
   }
-  if (entry.count >= 3) return false
+  if (entry.count >= 5) return false
   entry.count++
   return true
 }
@@ -33,7 +29,6 @@ function checkRateLimit(ip: string): boolean {
 export async function POST(req: NextRequest) {
   const ip = req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for') || 'unknown'
 
-  // Rate limit
   if (!checkRateLimit(ip)) {
     return NextResponse.json(
       { error: 'Demasiadas publicaciones. Intenta más tarde.' },
@@ -57,74 +52,147 @@ export async function POST(req: NextRequest) {
 
   const { author_name, content, category = 'general', parent_id, customer_id } = body
 
-  // Basic validation
-  if (!author_name?.trim() || author_name.length > 50) {
-    return NextResponse.json({ error: 'Nombre inválido.' }, { status: 400 })
+  const cleanAuthor = (author_name || '').trim()
+  const cleanContent = (content || '').trim()
+  const cleanCustomerPhone = normalizePhone(customer_id) || (customer_id || '').trim() || null
+
+  if (!cleanAuthor || cleanAuthor.length > 50) {
+    return NextResponse.json({ error: 'Nombre inválido (máximo 50 caracteres).' }, { status: 400 })
   }
-  if (!content?.trim() || content.length < 5 || content.length > 1000) {
+  if (!cleanContent || cleanContent.length < 5 || cleanContent.length > 1000) {
     return NextResponse.json({ error: 'El mensaje debe tener entre 5 y 1000 caracteres.' }, { status: 400 })
   }
 
-  // Server-side blocklist check via Postgres function
-  const { data: moderation, error: modError } = await supabase
-    .rpc('check_post_content', { post_text: content })
-    .single()
+  // Server-side blocklist check via Postgres function (fail-open if RPC is unavailable)
+  let moderation: any = null
+  try {
+    const { data, error: modError } = await supabaseAdmin
+      .rpc('check_post_content', { post_text: cleanContent })
+      .single()
 
-  if (modError) {
-    console.error('Moderation check error:', modError)
-    // Fail open — log it but don't block the user for a system error
+    if (modError) {
+      console.warn('Moderation RPC skipped/error:', modError.message)
+    } else {
+      moderation = data
+    }
+  } catch (err) {
+    console.warn('Moderation RPC exception:', err)
   }
 
-  const isBlocked = (moderation as any)?.blocked === true
+  const isBlocked = moderation?.blocked === true
   const status = isBlocked ? 'blocked' : 'approved'
 
-  // Insert the post regardless of outcome (blocked posts stay hidden)
-  const { data: post, error } = await supabase
+  const corePayload = {
+    author_name: cleanAuthor,
+    content: cleanContent,
+    parent_id: parent_id || null,
+    customer_id: cleanCustomerPhone,
+    status,
+  }
+
+  const extendedPayload = {
+    ...corePayload,
+    category,
+    block_reason: isBlocked ? `Blocked word: ${moderation?.matched_word}` : null,
+  }
+
+  // Attempt insert with extended columns first, then fall back to core schema
+  // if `category` or `block_reason` columns do not exist in the live table.
+  let { data: post, error } = await supabaseAdmin
     .from('community_posts')
-    .insert({
-      author_name: author_name.trim(),
-      content: content.trim(),
-      category,
-      parent_id: parent_id || null,
-      customer_id: customer_id || null,
-      status,
-      block_reason: isBlocked ? `Blocked word: ${(moderation as any)?.matched_word}` : null,
-    })
+    .insert(extendedPayload)
     .select('id, status, created_at')
     .single()
 
-  if (error) {
+  if (
+    error &&
+    (error.message?.includes('category') ||
+      error.message?.includes('block_reason') ||
+      error.message?.includes('schema cache') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204')
+  ) {
+    console.warn('community_posts missing optional columns, retrying core insert:', error.message)
+    const fallbackRes = await supabaseAdmin
+      .from('community_posts')
+      .insert(corePayload)
+      .select('id, status, created_at')
+      .single()
+
+    post = fallbackRes.data
+    error = fallbackRes.error
+  }
+
+  if (error || !post) {
     console.error('Post insert error:', error)
     return NextResponse.json({ error: 'Error al publicar. Intenta de nuevo.' }, { status: 500 })
   }
 
-  // Always return success to the user — never reveal why a post was blocked
-  // (prevents evasion — user sees "publicado!" even if it's blocked)
+  if (status === 'approved') {
+    try {
+      revalidatePath('/comunidad')
+      revalidatePath('/')
+    } catch {}
+  }
+
+  let authorTier = 'Nuevo'
+  if (cleanCustomerPhone) {
+    const tiers = await getCommunityTiersByPhones([cleanCustomerPhone])
+    authorTier = tiers.get(normalizePhone(cleanCustomerPhone)) || 'Nuevo'
+  }
+
   return NextResponse.json({
     success: true,
     post_id: post.id,
+    tier: authorTier,
     message: '¡Publicado! Tu mensaje ya está visible en la comunidad.',
   })
 }
 
-// GET /api/community/posts?category=general&limit=20&offset=0
+// GET /api/community/posts?phone=... OR ?limit=20&offset=0&parent_id=...
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
-  const category = searchParams.get('category')
+  const phone = searchParams.get('phone')
+
+  // Lookup VIP tier (and previous nickname) for a user's WhatsApp phone
+  if (phone) {
+    const digits = normalizePhone(phone)
+    if (digits.length < 10) {
+      return NextResponse.json({ tier: 'Nuevo', nickname: null })
+    }
+
+    const tiers = await getCommunityTiersByPhones([digits])
+    const tier = tiers.get(digits) || 'Nuevo'
+
+    let nickname: string | null = null
+    try {
+      const { data: prevPost } = await supabaseAdmin
+        .from('community_posts')
+        .select('author_name')
+        .eq('customer_id', digits)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      if (prevPost?.author_name) nickname = prevPost.author_name
+    } catch {}
+
+    return NextResponse.json({ tier, nickname })
+  }
+
   const limit = Math.min(parseInt(searchParams.get('limit') || '20'), 50)
   const offset = parseInt(searchParams.get('offset') || '0')
   const parent_id = searchParams.get('parent_id')
 
-  let query = supabase
+  let query = supabaseAdmin
     .from('community_posts')
-    .select('id, author_name, content, category, upvotes, created_at, parent_id')
+    .select('id, author_name, content, upvotes, created_at, parent_id')
     .eq('status', 'approved')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1)
 
-  if (category && category !== 'all') query = query.eq('category', category)
   if (parent_id) query = query.eq('parent_id', parent_id)
-  else query = query.is('parent_id', null) // top-level posts only
+  else query = query.is('parent_id', null)
 
   const { data, error } = await query
 
