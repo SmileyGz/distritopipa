@@ -7,7 +7,7 @@ export type Answer = { id: string, author: AuthorDisplay, content: string, upvot
 export type Post = { id: string, author: AuthorDisplay, content: string, upvotes: number, answers: Answer[] }
 
 export default function ComunidadClient({ initialPosts }: { initialPosts: Post[] }) {
-  const [posts, setPosts] = useState<Post[]>(initialPosts)
+  const [posts] = useState<Post[]>(initialPosts)
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
   
   // Login State
@@ -21,7 +21,9 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
   const [newPostContent, setNewPostContent] = useState('')
   const [isPosting, setIsPosting] = useState(false)
   const [postError, setPostError] = useState('')
+  const [postSuccess, setPostSuccess] = useState('')
   const [replyContent, setReplyContent] = useState<Record<string, string>>({})
+  const [replySuccess, setReplySuccess] = useState<Record<string, string>>({})
   const [replyingId, setReplyingId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -105,6 +107,7 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
     e.preventDefault()
     if (!userProfile || !newPostContent.trim() || isPosting) return
     setPostError('')
+    setPostSuccess('')
 
     if (newPostContent.trim().length < 5) {
       setPostError('Tu duda debe tener al menos 5 caracteres.')
@@ -128,17 +131,8 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
         return
       }
       
-      const authorTier = data.tier || userProfile.tier || 'Nuevo'
-      // Optimistic update
-      const post: Post = {
-        id: data.post_id || Math.random().toString(),
-        author: { nickname: userProfile.nickname, tier: authorTier },
-        content: newPostContent.trim(),
-        upvotes: 0,
-        answers: []
-      }
-      setPosts([post, ...posts])
       setNewPostContent('')
+      setPostSuccess(data.message || '¡Recibido! Tu pregunta está en revisión y aparecerá en cuanto sea aprobada.')
     } catch (err) {
       console.error(err)
       setPostError('Error de conexión al publicar tu duda.')
@@ -160,6 +154,7 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
     }
     
     setReplyingId(postId)
+    setReplySuccess(prev => ({ ...prev, [postId]: '' }))
     try {
       const res = await fetch('/api/community/posts', {
         method: 'POST',
@@ -177,22 +172,11 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
         return
       }
       
-      const authorTier = data.tier || userProfile.tier || 'Nuevo'
-      const answer: Answer = {
-        id: data.post_id || Math.random().toString(),
-        author: { nickname: userProfile.nickname, tier: authorTier },
-        content,
-        upvotes: 0
-      }
-      
-      const newPosts = posts.map(p => {
-        if (p.id === postId) {
-          return { ...p, answers: [...p.answers, answer] }
-        }
-        return p
-      })
-      setPosts(newPosts)
       setReplyContent({ ...replyContent, [postId]: '' })
+      setReplySuccess(prev => ({
+        ...prev,
+        [postId]: data.message || '¡Recibido! Tu respuesta está en revisión y aparecerá en cuanto sea aprobada.',
+      }))
     } catch (err) {
       console.error(err)
       alert("Hubo un problema publicando tu respuesta.")
@@ -269,11 +253,18 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
               <textarea 
                 placeholder="Escribe tu pregunta a la comunidad (mínimo 5 caracteres)..."
                 value={newPostContent}
-                onChange={(e) => { setNewPostContent(e.target.value); if (postError) setPostError('') }}
+                onChange={(e) => {
+                  setNewPostContent(e.target.value)
+                  if (postError) setPostError('')
+                  if (postSuccess) setPostSuccess('')
+                }}
                 className="premium-textarea"
               />
               {postError && (
                 <p style={{ color: '#f87171', fontSize: 13, margin: '8px 0 0' }}>{postError}</p>
+              )}
+              {postSuccess && (
+                <p style={{ color: '#4ade80', fontSize: 13, margin: '8px 0 0' }}>✅ {postSuccess}</p>
               )}
               <div className="form-footer">
                 <button type="submit" disabled={newPostContent.trim().length < 5 || isPosting} className="btn-post-premium">
@@ -319,22 +310,30 @@ export default function ComunidadClient({ initialPosts }: { initialPosts: Post[]
 
                 {/* Add Answer Input */}
                 {userProfile && (
-                  <div className="add-reply">
-                    <input 
-                      type="text" 
-                      placeholder="Escribe tu respuesta (mín. 5 caracteres)..." 
-                      className="reply-input" 
-                      value={replyContent[q.id] || ''}
-                      onChange={e => setReplyContent({...replyContent, [q.id]: e.target.value})}
-                    />
-                    <button
-                      onClick={() => handleReply(q.id)}
-                      disabled={replyingId === q.id || (replyContent[q.id] || '').trim().length < 5}
-                      className="btn-reply"
-                    >
-                      {replyingId === q.id ? '...' : 'Responder'}
-                    </button>
-                  </div>
+                  <>
+                    <div className="add-reply">
+                      <input 
+                        type="text" 
+                        placeholder="Escribe tu respuesta (mín. 5 caracteres)..." 
+                        className="reply-input" 
+                        value={replyContent[q.id] || ''}
+                        onChange={e => {
+                          setReplyContent({...replyContent, [q.id]: e.target.value})
+                          if (replySuccess[q.id]) setReplySuccess(prev => ({ ...prev, [q.id]: '' }))
+                        }}
+                      />
+                      <button
+                        onClick={() => handleReply(q.id)}
+                        disabled={replyingId === q.id || (replyContent[q.id] || '').trim().length < 5}
+                        className="btn-reply"
+                      >
+                        {replyingId === q.id ? '...' : 'Responder'}
+                      </button>
+                    </div>
+                    {replySuccess[q.id] && (
+                      <p style={{ color: '#4ade80', fontSize: 12, marginTop: 8 }}>✅ {replySuccess[q.id]}</p>
+                    )}
+                  </>
                 )}
               </article>
             )

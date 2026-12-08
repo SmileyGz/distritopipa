@@ -27,7 +27,7 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const { id, status } = await req.json()
-    if (!id || !['approved', 'blocked'].includes(status)) {
+    if (!id || !['approved', 'pending', 'blocked'].includes(status)) {
       return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 })
     }
 

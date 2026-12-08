@@ -3,11 +3,11 @@
 // POST /api/community/posts
 // Handles community Q&A submissions.
 // Runs blocklist check server-side (client never sees the list).
-// Auto-approves clean posts. Blocks bad ones silently.
+// Saves clean submissions as 'pending' for admin pre-approval;
+// blocked ones are saved as 'blocked'.
 // ─────────────────────────────────────────────────────────────
 
 import { NextRequest, NextResponse } from 'next/server'
-import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase'
 import { getCommunityTiersByPhones, normalizePhone } from '@/lib/community-vip'
 
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
   }
 
   const isBlocked = moderation?.blocked === true
-  const status = isBlocked ? 'blocked' : 'approved'
+  const status = isBlocked ? 'blocked' : 'pending'
 
   const corePayload = {
     author_name: cleanAuthor,
@@ -128,24 +128,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Error al publicar. Intenta de nuevo.' }, { status: 500 })
   }
 
-  if (status === 'approved') {
-    try {
-      revalidatePath('/comunidad')
-      revalidatePath('/')
-    } catch {}
-  }
-
-  let authorTier = 'Nuevo'
-  if (cleanCustomerPhone) {
-    const tiers = await getCommunityTiersByPhones([cleanCustomerPhone])
-    authorTier = tiers.get(normalizePhone(cleanCustomerPhone)) || 'Nuevo'
-  }
-
+  // Always return the same pending-review message regardless of moderation outcome
+  // (prevents evasion while ensuring every post & reply is pre-approved by admin).
   return NextResponse.json({
     success: true,
     post_id: post.id,
-    tier: authorTier,
-    message: '¡Publicado! Tu mensaje ya está visible en la comunidad.',
+    pending: true,
+    message: '¡Recibido! Tu publicación está en revisión y aparecerá en cuanto sea aprobada.',
   })
 }
 
@@ -170,6 +159,7 @@ export async function GET(req: NextRequest) {
         .from('community_posts')
         .select('author_name')
         .eq('customer_id', digits)
+        .eq('status', 'approved')
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle()

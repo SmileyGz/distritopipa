@@ -221,6 +221,8 @@ export default function AdminClientsPage() {
     const userAnswers: Record<string, { id: string; content: string; parentId?: string; createdAt: string; upvotes: number }[]> = {}
 
     communityPosts.forEach((p: any) => {
+      if (p.status && p.status !== 'approved') return
+
       // customer_id stores the user's phone in community_posts, or p.author?.phone for mock
       const rawPhone = p.customer_id || p.author?.phone || ''
       const authorPhone = String(rawPhone).replace(/\D/g, '')
